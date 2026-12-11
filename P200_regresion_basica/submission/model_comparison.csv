@@ -1,0 +1,5 @@
+model,mae,rmse,r2
+linear_flexible,1.7589,2.5199,0.8978
+mlp,1.8632,2.5254,0.8974
+linear_all_features,2.4149,3.1658,0.8388
+linear_horsepower,3.6173,4.6932,0.6456
