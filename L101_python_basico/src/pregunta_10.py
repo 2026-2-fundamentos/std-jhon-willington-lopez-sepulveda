@@ -1,3 +1,13 @@
+import csv
+import gzip
+
+
+def _leer_registros():
+    """Lee data/data.csv.gz (separado por tabuladores y sin encabezado)."""
+    with gzip.open("data/data.csv.gz", "rt", encoding="utf-8", newline="") as archivo:
+        return [fila for fila in csv.reader(archivo, delimiter="\t") if fila]
+
+
 def pregunta_10():
     """
     Para cada registro del archivo, en el mismo orden en que aparecen,
@@ -11,4 +21,11 @@ def pregunta_10():
         [("E", 3, 5), ("A", 3, 4), ("B", 4, 4), ...]
     """
 
-    raise NotImplementedError
+    return [
+        (fila[0], len(fila[3].split(",")), len(fila[4].split(",")))
+        for fila in _leer_registros()
+    ]
+
+
+if __name__ == "__main__":
+    print(pregunta_10())

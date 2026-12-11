@@ -1,3 +1,8 @@
+import re
+
+import pandas as pd
+
+
 def pregunta_01():
     """
     El archivo `data/clusters_report.txt` es un reporte de clústeres de
@@ -26,4 +31,47 @@ def pregunta_01():
         ...
     """
 
-    raise NotImplementedError
+    with open("data/clusters_report.txt", encoding="utf-8") as archivo:
+        lineas = archivo.read().splitlines()
+
+    # El encabezado ocupa varias líneas y termina en la línea de guiones.
+    inicio = next(i for i, linea in enumerate(lineas) if linea.strip().startswith("---")) + 1
+
+    # Una línea que empieza con "número  cantidad  porcentaje %" abre un clúster nuevo;
+    # las líneas indentadas que siguen continúan su lista de palabras clave.
+    inicio_de_cluster = re.compile(r"^\s*(\d+)\s+(\d+)\s+([\d.,]+)\s*%\s*(.*)$")
+    clusters = []
+    for linea in lineas[inicio:]:
+        coincidencia = inicio_de_cluster.match(linea)
+        if coincidencia:
+            numero, cantidad, porcentaje, texto = coincidencia.groups()
+            clusters.append(
+                {
+                    "cluster": int(numero),
+                    "cantidad_de_palabras_clave": int(cantidad),
+                    "porcentaje_de_palabras_clave": float(porcentaje.replace(",", ".")),
+                    "lineas": [texto],
+                }
+            )
+        elif linea.strip() and clusters:
+            clusters[-1]["lineas"].append(linea.strip())
+
+    for cluster in clusters:
+        texto = re.sub(r"\s+", " ", " ".join(cluster.pop("lineas"))).strip()
+        texto = texto.rstrip(".")
+        palabras = [palabra.strip() for palabra in texto.split(",") if palabra.strip()]
+        cluster["principales_palabras_clave"] = ", ".join(palabras)
+
+    return pd.DataFrame(
+        clusters,
+        columns=[
+            "cluster",
+            "cantidad_de_palabras_clave",
+            "porcentaje_de_palabras_clave",
+            "principales_palabras_clave",
+        ],
+    )
+
+
+if __name__ == "__main__":
+    print(pregunta_01())

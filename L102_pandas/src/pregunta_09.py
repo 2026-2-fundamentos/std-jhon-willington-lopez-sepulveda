@@ -1,3 +1,6 @@
+import pandas as pd
+
+
 def pregunta_09():
     """
     Retorne la tabla `data/tbl0.tsv` completa con una columna adicional
@@ -13,4 +16,10 @@ def pregunta_09():
         ...
     """
 
-    raise NotImplementedError
+    tbl0 = pd.read_csv("data/tbl0.tsv", sep="\t")
+    tbl0["year"] = tbl0["c3"].astype(str).str[:4]
+    return tbl0
+
+
+if __name__ == "__main__":
+    print(pregunta_09())
