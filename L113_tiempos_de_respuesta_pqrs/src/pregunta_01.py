@@ -1,4 +1,45 @@
+
+from pathlib import Path
+
+import numpy as np
 import pandas as pd
+
+PLAZO_EN_DIAS_HABILES = 15
+DIAS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+ARCHIVOS = {
+    "letter": "data/historical_requests_letter.csv.gz",
+    "web": "data/historical_requests_web.csv.gz",
+}
+
+
+def _leer_solicitudes():
+    """Une los dos canales; las filas idénticas se eliminan dentro de cada canal."""
+    canales = []
+    for canal, archivo in ARCHIVOS.items():
+        datos = pd.read_csv(archivo).drop_duplicates()
+        datos.insert(0, "channel", canal)
+        canales.append(datos)
+    solicitudes = pd.concat(canales, ignore_index=True)
+    solicitudes["in_date"] = pd.to_datetime(solicitudes["in_date"])
+    solicitudes["out_date"] = pd.to_datetime(solicitudes["out_date"])
+    return solicitudes
+
+
+def _dias_de_respuesta(solicitudes):
+    """Días calendario y días hábiles (lunes a viernes después de la entrada, hasta la respuesta)."""
+    respondida = solicitudes["out_date"].notna()
+    entrada = solicitudes.loc[respondida, "in_date"].to_numpy(dtype="datetime64[D]")
+    salida = solicitudes.loc[respondida, "out_date"].to_numpy(dtype="datetime64[D]")
+
+    solicitudes["answered"] = respondida
+    solicitudes["calendar_days"] = (solicitudes["out_date"] - solicitudes["in_date"]).dt.days
+    solicitudes["business_days"] = np.nan
+    # busday_count cuenta el intervalo [inicio, fin): se corre un día para que sea (entrada, salida].
+    solicitudes.loc[respondida, "business_days"] = np.busday_count(entrada + 1, salida + 1)
+    solicitudes["on_time"] = respondida & (solicitudes["business_days"] <= PLAZO_EN_DIAS_HABILES)
+    return solicitudes
+
+
 
 
 def pregunta_01() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -61,4 +102,56 @@ def pregunta_01() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         ...
     """
 
-    raise NotImplementedError
+    solicitudes = _dias_de_respuesta(_leer_solicitudes())
+    solicitudes["year"] = solicitudes["in_date"].dt.year
+
+    canales = (
+        solicitudes.groupby("channel")
+        .agg(
+            requests=("answered", "size"),
+            answered=("answered", "sum"),
+            median_business_days=("business_days", "median"),
+            on_time_rate=("on_time", "mean"),
+        )
+        .reset_index()
+    )
+    canales["pending"] = canales["requests"] - canales["answered"]
+    canales = canales[
+        ["channel", "requests", "answered", "pending", "median_business_days", "on_time_rate"]
+    ]
+
+    anual = (
+        solicitudes.groupby(["year", "channel"])
+        .agg(
+            requests=("answered", "size"),
+            answered=("answered", "sum"),
+            on_time_rate=("on_time", "mean"),
+        )
+        .reset_index()
+    )
+    anual["pending"] = anual["requests"] - anual["answered"]
+    anual = anual[["year", "channel", "requests", "pending", "on_time_rate"]]
+
+    dias = (
+        solicitudes.groupby("day_name")
+        .agg(
+            requests=("answered", "size"),
+            median_calendar_days=("calendar_days", "median"),
+            median_business_days=("business_days", "median"),
+        )
+        .reindex(DIAS)
+        .rename_axis("day_name")
+        .reset_index()
+    )
+
+    Path("submission").mkdir(exist_ok=True)
+    canales.to_csv("submission/channel_summary.csv", index=False)
+    anual.to_csv("submission/yearly_summary.csv", index=False)
+    dias.to_csv("submission/entry_day_summary.csv", index=False)
+
+    return canales, anual, dias
+
+
+if __name__ == "__main__":
+    for tabla in pregunta_01():
+        print(tabla, end="\n\n")

@@ -1,4 +1,55 @@
+
+
+from pathlib import Path
+
+import numpy as np
 import pandas as pd
+
+RANGOS_DE_DESCUENTO = ["0%", "1%-5%", "6%-10%", "más de 10%"]
+
+
+def _rango_de_descuento(descuento):
+    return np.select(
+        [descuento == 0, descuento <= 0.05, descuento <= 0.10],
+        RANGOS_DE_DESCUENTO[:3],
+        default=RANGOS_DE_DESCUENTO[3],
+    )
+
+
+def _resumir(grupo):
+    """Métricas de rentabilidad de un conjunto de líneas de pedido."""
+    perdidas = grupo["Profit"] < 0
+    ventas = grupo["Sales"].sum()
+    utilidad = grupo["Profit"].sum()
+    return pd.Series(
+        {
+            "lines": len(grupo),
+            "orders": grupo["Order ID"].nunique(),
+            "sales": ventas,
+            "profit": utilidad,
+            "profit_margin": utilidad / ventas,
+            "loss_lines": int(perdidas.sum()),
+            "loss_line_rate": perdidas.mean(),
+            "lost_profit": -grupo.loc[perdidas, "Profit"].sum(),
+        }
+    )
+
+
+def _resumir_por(lineas, columnas):
+    """Aplica _resumir a cada grupo (compatible con cualquier versión de pandas)."""
+    resumenes = {clave: _resumir(grupo) for clave, grupo in lineas.groupby(columnas)}
+    tabla = pd.DataFrame(resumenes).T
+    tabla.index.names = columnas if isinstance(columnas, list) else [columnas]
+    return tabla.infer_objects()
+
+
+def _redondear(tabla):
+    columnas = tabla.select_dtypes("float").columns
+    tabla[columnas] = tabla[columnas].round(4)
+    for columna in ("lines", "orders", "loss_lines"):
+        if columna in tabla:
+            tabla[columna] = tabla[columna].astype(int)
+    return tabla
 
 
 def pregunta_01() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -50,4 +101,44 @@ def pregunta_01() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         ...
     """
 
-    raise NotImplementedError
+    lineas = pd.read_csv(
+        "data/superstore_orders.csv.gz", sep=";", decimal=",", encoding="utf-8-sig"
+    )
+    lineas["discount_band"] = _rango_de_descuento(lineas["Discount"])
+
+    resumen = _redondear(_resumir(lineas).to_frame().T)
+    resumen = resumen[
+        ["lines", "orders", "sales", "profit", "profit_margin", "loss_lines",
+         "loss_line_rate", "lost_profit"]
+    ]
+
+    descuentos = _resumir_por(lineas, "discount_band")
+    descuentos = descuentos.reindex(RANGOS_DE_DESCUENTO).rename_axis("discount_band").reset_index()
+    descuentos = _redondear(descuentos)[
+        ["discount_band", "lines", "sales", "profit", "profit_margin",
+         "loss_line_rate", "lost_profit"]
+    ]
+
+    segmentos = _resumir_por(lineas, ["Customer Segment", "Product Category"])
+    segmentos = (
+        segmentos[segmentos["lines"] >= 100]
+        .sort_values("lost_profit", ascending=False)
+        .head(5)
+        .reset_index()
+    )
+    segmentos = _redondear(segmentos)[
+        ["Customer Segment", "Product Category", "lines", "sales", "profit",
+         "profit_margin", "lost_profit"]
+    ]
+
+    Path("submission").mkdir(exist_ok=True)
+    resumen.to_csv("submission/profitability_summary.csv", index=False)
+    descuentos.to_csv("submission/discount_summary.csv", index=False)
+    segmentos.to_csv("submission/priority_segments.csv", index=False)
+
+    return resumen, descuentos, segmentos
+
+
+if __name__ == "__main__":
+    for tabla in pregunta_01():
+        print(tabla, end="\n\n")

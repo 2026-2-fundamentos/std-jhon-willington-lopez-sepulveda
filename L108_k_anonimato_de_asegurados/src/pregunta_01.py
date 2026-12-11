@@ -1,3 +1,59 @@
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+K = 5
+CUASI_IDENTIFICADORES_ORIGINALES = ["age", "sex", "bmi", "children", "region"]
+ESQUEMAS = {
+    "with_children": ["age_group", "sex", "bmi_group", "children_group", "region"],
+    "without_children": ["age_group", "sex", "bmi_group", "region"],
+}
+
+
+def _generalizar(datos):
+    """Agrega las versiones generalizadas de edad, índice de masa corporal e hijos."""
+    datos = datos.copy()
+    datos["age_group"] = pd.cut(
+        datos["age"], bins=[17, 29, 39, 49, 64], labels=["18-29", "30-39", "40-49", "50-64"]
+    ).astype(str)
+    datos["bmi_group"] = pd.cut(
+        datos["bmi"],
+        bins=[-np.inf, 18.5, 25, 30, np.inf],
+        labels=["bajo peso", "normal", "sobrepeso", "obesidad"],
+        right=False,
+    ).astype(str)
+    datos["children_group"] = np.select(
+        [datos["children"] == 0, datos["children"] <= 2], ["0", "1-2"], default="3+"
+    )
+    return datos
+
+
+def _evaluar_esquema(datos, cuasi_identificadores):
+    """Mide clases de equivalencia, supresión y diversidad del atributo sensible."""
+    tamano_de_clase = datos.groupby(cuasi_identificadores)["smoker"].transform("size")
+    publicado = tamano_de_clase >= K
+    clases = datos.groupby(cuasi_identificadores).size()
+
+    publicados = datos[publicado]
+    diversidad = publicados.groupby(cuasi_identificadores)["smoker"].nunique()
+    sin_diversidad = diversidad[diversidad == 1]
+    registros_sin_diversidad = publicados.groupby(cuasi_identificadores).size()[sin_diversidad.index]
+
+    resumen = {
+        "quasi_identifiers": list(cuasi_identificadores),
+        "equivalence_classes": int(len(clases)),
+        "k_before_suppression": int(clases.min()),
+        "suppressed_records": int((~publicado).sum()),
+        "published_records": int(publicado.sum()),
+        "published_classes": int((clases >= K).sum()),
+        "classes_without_smoker_diversity": int(len(sin_diversidad)),
+        "records_without_smoker_diversity": int(registros_sin_diversidad.sum()),
+    }
+    return resumen, publicado
+
+
 def pregunta_01():
     """
     Una aseguradora quiere publicar datos de sus afiliados para que un grupo
@@ -80,4 +136,40 @@ def pregunta_01():
         }
     """
 
-    raise NotImplementedError
+    datos = pd.read_csv("data/insurance.csv.gz")
+
+    clases_originales = datos.groupby(CUASI_IDENTIFICADORES_ORIGINALES).size()
+    original_k = int(clases_originales.min())
+    registros_unicos = int((clases_originales == 1).sum())
+
+    generalizados = _generalizar(datos)
+    esquemas, mascaras = {}, {}
+    for nombre, cuasi_identificadores in ESQUEMAS.items():
+        esquemas[nombre], mascaras[nombre] = _evaluar_esquema(generalizados, cuasi_identificadores)
+
+    seleccionado = min(esquemas, key=lambda nombre: esquemas[nombre]["suppressed_records"])
+    publicados = generalizados[mascaras[seleccionado]]
+
+    reporte = {
+        "original_k": original_k,
+        "original_unique_records": registros_unicos,
+        "schemes": esquemas,
+        "selected_scheme": seleccionado,
+        "mean_charges_original": float(datos["charges"].mean()),
+        "mean_charges_published": float(publicados["charges"].mean()),
+        "smoker_rate_original": float((datos["smoker"] == "yes").mean()),
+        "smoker_rate_published": float((publicados["smoker"] == "yes").mean()),
+    }
+
+    Path("submission").mkdir(exist_ok=True)
+    with open("submission/privacy_report.json", "w", encoding="utf-8") as archivo:
+        json.dump(reporte, archivo, indent=2, ensure_ascii=False)
+
+    columnas = ESQUEMAS[seleccionado] + ["smoker", "charges"]
+    publicados[columnas].to_csv("submission/insurance_published.csv", index=False)
+
+    return reporte
+
+
+if __name__ == "__main__":
+    print(json.dumps(pregunta_01(), indent=2, ensure_ascii=False))

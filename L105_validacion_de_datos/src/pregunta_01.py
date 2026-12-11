@@ -1,3 +1,31 @@
+
+
+import json
+import re
+from pathlib import Path
+
+import pandas as pd
+
+COLUMNAS_REQUERIDAS = [
+    "supplier_id",
+    "supplier",
+    "country",
+    "city",
+    "purchase_date",
+    "amount",
+    "discount",
+    "weight",
+    "units",
+    "unit_price",
+    "contact_email",
+]
+PATRON_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _normalizar_encabezado(nombre):
+    return nombre.replace("\ufeff", "").strip().lower().replace(" ", "_")
+
+
 def main():
     """
     Antes de limpiar o analizar un conjunto de datos, un analista debe
@@ -48,4 +76,40 @@ def main():
         }
     """
 
-    raise NotImplementedError
+    # Todo se lee como texto y sin convertir faltantes, para no modificar los valores.
+    datos = pd.read_csv("data/ventas.csv.gz", dtype=str, keep_default_na=False)
+    datos.columns = [_normalizar_encabezado(columna) for columna in datos.columns]
+
+    faltantes = datos.apply(lambda columna: columna.str.strip().isin(["", "N/A"]))
+
+    unidades = pd.to_numeric(datos["units"].where(~faltantes["units"]), errors="coerce").dropna()
+    unidades_invalidas = int(((unidades <= 0) | (unidades % 1 != 0)).sum())
+
+    emails_invalidos = int(
+        (~datos["contact_email"].apply(lambda valor: bool(PATRON_EMAIL.match(valor)))).sum()
+    )
+
+    reporte = {
+        "row_count": int(len(datos)),
+        "column_count": int(datos.shape[1]),
+        "missing_required_columns": sorted(set(COLUMNAS_REQUERIDAS) - set(datos.columns)),
+        "unexpected_columns": sorted(set(datos.columns) - set(COLUMNAS_REQUERIDAS)),
+        "duplicate_row_count": int(datos.duplicated().sum()),
+        "duplicate_supplier_id_row_count": int(datos.duplicated("supplier_id", keep=False).sum()),
+        "missing_value_count_by_column": {
+            columna: int(faltantes[columna].sum()) for columna in datos.columns
+        },
+        "invalid_email_count": emails_invalidos,
+        "invalid_unit_count": unidades_invalidas,
+        "country_values": sorted(datos["country"].unique().tolist()),
+    }
+
+    Path("submission").mkdir(exist_ok=True)
+    with open("submission/data_quality_report.json", "w", encoding="utf-8") as archivo:
+        json.dump(reporte, archivo, indent=2, ensure_ascii=False)
+
+    return reporte
+
+
+if __name__ == "__main__":
+    print(json.dumps(main(), indent=2, ensure_ascii=False))

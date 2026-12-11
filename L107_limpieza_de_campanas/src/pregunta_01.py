@@ -1,4 +1,12 @@
+import glob
+from pathlib import Path
+
 import pandas as pd
+
+MESES = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
 
 
 def clean_campaign_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -43,4 +51,52 @@ def clean_campaign_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         ...
     """
 
-    raise NotImplementedError
+    # pandas lee los .csv.gz directamente; la primera columna es un índice sobrante.
+    archivos = sorted(glob.glob("data/bank-marketing-campaing-*.csv.gz"))
+    datos = pd.concat(
+        (pd.read_csv(archivo, index_col=0) for archivo in archivos), ignore_index=True
+    )
+
+    client = datos[
+        ["client_id", "age", "job", "marital", "education", "credit_default", "mortgage"]
+    ].copy()
+    client["job"] = client["job"].str.replace(".", "", regex=False).str.replace("-", "_", regex=False)
+    client["education"] = client["education"].str.replace(".", "_", regex=False)
+    client["education"] = client["education"].replace("unknown", pd.NA)
+    client["credit_default"] = (client["credit_default"] == "yes").astype(int)
+    client["mortgage"] = (client["mortgage"] == "yes").astype(int)
+
+    campaign = datos[
+        [
+            "client_id",
+            "number_contacts",
+            "contact_duration",
+            "previous_campaign_contacts",
+            "previous_outcome",
+            "campaign_outcome",
+        ]
+    ].copy()
+    campaign["previous_outcome"] = (campaign["previous_outcome"] == "success").astype(int)
+    campaign["campaign_outcome"] = (campaign["campaign_outcome"] == "yes").astype(int)
+    fechas = pd.to_datetime(
+        {
+            "year": 2022,
+            "month": datos["month"].str.lower().map(MESES),
+            "day": datos["day"],
+        }
+    )
+    campaign["last_contact_date"] = fechas.dt.strftime("%Y-%m-%d")
+
+    economics = datos[["client_id", "cons_price_idx", "euribor_three_months"]].copy()
+
+    Path("submission").mkdir(exist_ok=True)
+    client.to_csv("submission/client.csv", index=False)
+    campaign.to_csv("submission/campaign.csv", index=False)
+    economics.to_csv("submission/economics.csv", index=False)
+
+    return client, campaign, economics
+
+
+if __name__ == "__main__":
+    for tabla in clean_campaign_data():
+        print(tabla.head(), end="\n\n")
